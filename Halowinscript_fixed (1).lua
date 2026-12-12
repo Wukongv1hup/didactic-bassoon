@@ -65,7 +65,6 @@ ENV.Halloween = {
 		["Ignore Summon and Attack Tyrant of the sky"] = false, -- bật = chỉ đánh Tyrant khi đã xuất hiện, không cày quái chờ
 		["Bring Mob"] = true,
 		["Bring Mob Count"] = 6,
-		["Bring Wait Max"] = 4, -- giây tối đa chờ quái hồi sinh cho đủ "Bring Mob Count" rồi mới gom + đánh (hết giờ / số quái không tăng nữa thì gom số quái đang có và đánh)
 		["Farm At One Spot"] = true, -- đứng yên 1 điểm, gom quái về điểm đó rồi đánh (cần bật Bring Mob); tắt = đuổi theo từng con
 		["Auto Collect Berry"] = false,
 		["Auto Farm Ken"] = false,
@@ -5286,7 +5285,6 @@ do
 	end
 
 	local current -- quái đang đánh
-	local gatherGo, gatherSince, gatherWait = false, nil, false -- chờ đủ quái rồi mới gom + đánh
 	local attackAllowed = true
 
 	-- Đang giao chiến? (bám quái đang farm, hoặc đang đuổi người chơi ở tab PvP)
@@ -5311,7 +5309,7 @@ do
 			local ch = aliveCharacter()
 			local tool = ch and ch:FindFirstChildOfClass("Tool")
 			local held = tool and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.ToolTip == "Gun" or tool.ToolTip == "Blox Fruit")
-			if sf["Auto Click"] ~= false and held and not gatherWait and not (tool.ToolTip == "Blox Fruit" and sf["Attack M1 Fruits"] == false) then
+			if sf["Auto Click"] ~= false and held and not (tool.ToolTip == "Blox Fruit" and sf["Attack M1 Fruits"] == false) then
 				-- Số lần Activate mỗi nhịp: Turbo 5, Max 3, Double Attack 2, còn lại 1
 				local mode_ = sf["Attack Speed"]
 				local hits = mode_ == "Turbo" and 5 or (mode_ == "Max" and 3) or (sf["Double Attack"] and 2 or 1)
@@ -5504,7 +5502,6 @@ do
 				if not oneSpot then farmSpot = nil end
 				if mode.aura and not farmSpot then farmSpot = hrp.Position - Vector3.new(0, up, 0) end -- Aura: đứng nguyên chỗ đang đứng
 				if not current then
-					gatherGo, gatherSince, gatherWait, RT.gatherLast = false, nil, false, -1 -- hết quái: đợt mới sẽ chờ đủ quái rồi mới gom
 					if farmSpot and (mode.aura or os.clock() - (noMobSince or os.clock()) < 6) then
 						-- hết quái: đứng chờ quái hồi sinh ngay tại điểm
 						noMobSince = noMobSince or os.clock()
@@ -5546,38 +5543,11 @@ do
 					if not mode.aura and (not farmSpot or (cpos - farmSpot).Magnitude > 350) then farmSpot = cpos end -- quái ở xa điểm cũ: dời điểm tới chỗ quái
 					-- gom quái nhiệm vụ về đúng điểm đứng
 					local en, n, max = workspace:FindFirstChild("Enemies"), 0, tonumber(f["Bring Mob Count"]) or 6
-					-- Chờ quái hồi sinh đủ số lượng rồi mới gom + đánh (không đánh lẻ 1 con rồi mới gom)
-					local cname = current.Name:lower()
-					local bossLike = cname:find("prince", 1, true) or cname:find("tyrant", 1, true) or cname:find("king", 1, true) or cname:find("boss", 1, true)
-					local skipWait = mode.aura or mode.boss or mode.noAttack or max <= 1 or bossLike
-					if not skipWait and not gatherGo then
-						local count = 0
-						if en then
-							for _, mb in ipairs(en:GetChildren()) do
-								if validMob(mb) and nameMatches(mb.Name, mode.mobs)
-									and (mb.HumanoidRootPart.Position - farmSpot).Magnitude < 500 then count = count + 1 end
-							end
-						end
-						local now = os.clock()
-						gatherSince = gatherSince or now
-						if count ~= RT.gatherLast then RT.gatherLast, RT.gatherChangeAt = count, now end
-						-- đủ quái, HOẶC số quái không tăng thêm trong 2 giây (map không còn quái hồi sinh thêm), HOẶC hết giờ chờ tối đa
-						-- => gom số quái đang có rồi đánh ngay, không đứng chờ mãi
-						if count >= max or (count >= 1 and now - (RT.gatherChangeAt or now) > 2) or now - gatherSince > (tonumber(f["Bring Wait Max"]) or 4) then gatherGo = true end
-					elseif skipWait then
-						gatherGo = true
-					end
-					gatherWait = not gatherGo
-					if gatherWait then
-						attackAllowed = false -- chưa đủ quái: chưa đánh, đứng chờ tại điểm
-						RT.farmNeed = false
-						en = nil -- không gom lẻ
-					end
 					if en then
 						for _, mb in ipairs(en:GetChildren()) do
 							if n >= max then break end
 							if validMob(mb) and nameMatches(mb.Name, mode.mobs)
-								and (mb.HumanoidRootPart.Position - farmSpot).Magnitude < (mode.aura and auraRange or 500) then
+								and (mb.HumanoidRootPart.Position - farmSpot).Magnitude < (mode.aura and auraRange or 350) then
 								pcall(function()
 									mb.HumanoidRootPart.CFrame = CFrame.new(farmSpot)
 									mb.HumanoidRootPart.CanCollide = false
@@ -5592,7 +5562,6 @@ do
 					hoverStep(hrp, farmSpot, farmSpot, up, speed)
 				else
 					noMobSince = nil
-					gatherWait = false
 					-- gom quái cùng loại (cùng tên hoặc thuộc danh sách quái của kiểu farm) về chỗ quái đang đánh; gần nhất trước
 					if f["Bring Mob"] then
 						local en, max = workspace:FindFirstChild("Enemies"), tonumber(f["Bring Mob Count"]) or 6
