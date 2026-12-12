@@ -87,8 +87,9 @@ ENV.Halloween = {
 	["Setting Farm"] = {
 		["Select Weapon"] = "Melee", -- Melee | Blox Fruit | Sword | Gun (bấm để đổi)
 		["Auto Equip Selected Weapon"] = true, -- tự cầm loại vũ khí đã chọn
-		["Auto M1"] = true, -- công tắc tổng M1: tắt = không đánh M1 bằng bất kỳ kiểu nào (bấm được bằng nút M1 nổi trên màn hình)
-		["M1 Button"] = true, -- hiện nút M1 nổi (kéo được) để bật / tắt nhanh M1 đánh
+		["Normal M1"] = true, -- M1 đánh thường: chỉ dùng tool:Activate(), không dùng chuột / click
+		["M1 No Screen Tap"] = true, -- M1 thêm bằng VirtualUser ở góc (0,0), không chạm vào màn hình
+		["Auto Attack When Holding Weapon"] = true, -- tự động đánh liên tục khi đang cầm vũ khí (kể cả khi chưa có quái do script chọn)
 		["Rotate Weapons"] = false, -- xoay vòng các loại vũ khí trong "Rotate List" (không phụ thuộc ô chọn 1 loại trong menu)
 		["Rotate List"] = { "Blox Fruit", "Melee", "Sword", "Gun" },
 		["Rotate Interval"] = 1.5, -- giây giữ mỗi loại trước khi đổi
@@ -113,7 +114,7 @@ ENV.Halloween = {
 		["Attack By Soul Guitar"] = false,
 		["Attack M1 Fruits"] = true,
 		["Double Attack"] = true,
-		["Distance X"] = 0, -- lệch ngang so với quái khi đánh (stud); 0 = ngay trên đầu quái
+		["Distance X"] = -100,
 		["Distance Y"] = 15,
 		["Distance Z"] = 0,
 		["Kill At"] = 25,
@@ -1368,8 +1369,9 @@ local VN_TEXT = { -- bảng dịch tên tuỳ chọn (key cấu hình -> tiếng
 	["Auto Choose Gear Draco"] = "Tự chọn Gear Draco",
 	["Auto Choose Gears"] = "Tự chọn Gear",
 	["Auto Citizen Quest"] = "Tự làm nhiệm vụ Citizen",
-	["Auto M1"] = "Tự đánh M1 (công tắc tổng)",
-	["M1 Button"] = "Hiện nút M1 trên màn hình",
+	["Normal M1"] = "M1 đánh thường (không click chuột)",
+	["M1 No Screen Tap"] = "M1 không chạm màn hình",
+	["Auto Attack When Holding Weapon"] = "Tự động đánh khi cầm vũ khí",
 	["Auto Collect Azure Ember"] = "Tự nhặt Azure Ember",
 	["Auto Collect Berry"] = "Tự nhặt Berry",
 	["Auto Collect Soul Ember"] = "Tự nhặt Soul Ember",
@@ -1872,6 +1874,8 @@ local UNIMPL = { -- tính năng chưa có code chạy: menu ghi chú "[chưa có
 	["Collect Chest When Server Spawn God's Chalice or Fist of Darkness"] = true,
 	["Craft All Haki Skins"] = true,
 	["Destroy Rocks"] = true,
+	["Distance X"] = true,
+	["Distance Z"] = true,
 	["Dojo Continuous Sailing"] = true,
 	["Draco Train Mode"] = true,
 	["Draco V3 Terror Skill"] = true,
@@ -4756,38 +4760,6 @@ end
 	queueReload()
 end
 
--- ===== Ẩn chữ "Chết Gần Đây - Đã tắt PvP" (và bảng trạng thái PvP tương tự) hiện giữa màn hình / trên đầu nhân vật =====
-do
-	local PAT = { "chết gần đây", "recently died", "đã tắt pvp", "pvp disabled", "pvp is off" }
-	local function isBanner(t)
-		t = tostring(t or ""):lower()
-		for _, k in ipairs(PAT) do if t:find(k, 1, true) then return true end end
-		return false
-	end
-	local function hideIn(root)
-		if not root then return end
-		for _, d in ipairs(root:GetDescendants()) do
-			if d:IsA("TextLabel") and isBanner(d.Text) then
-				pcall(function()
-					d.Visible = false
-					d.TextTransparency = 1
-					local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
-					if bb then bb.Enabled = false end
-				end)
-			end
-		end
-	end
-	task.spawn(function()
-		while gui.Parent do
-			if (cfg.Setting or {})["Hide PvP Banner"] ~= false then
-				pcall(hideIn, player.Character)
-				pcall(hideIn, playerGui:FindFirstChild("Main"))
-			end
-			task.wait(0.5)
-		end
-	end)
-end
-
 -- ===== Farm: cày quái, nhận nhiệm vụ, bay lại gần chỗ quái và bắt đầu đánh =====
 -- Dùng vũ khí và kỹ năng đã chọn ở Setting Farm / Skills. Chưa thử trong game: tên quái, tên nhiệm vụ và remote theo trí nhớ.
 do
@@ -5038,6 +5010,20 @@ do
 		end
 		return best
 	end
+	-- Dự phòng khi EnemySpawns không có tên quái (đổi tên / chưa tải): dùng toạ độ đã biết, hoặc chỗ đánh quái gần nhất
+	local KNOWN_SPAWN = {
+		["reborn skeleton"] = Vector3.new(-9515, 142, 5535), ["living zombie"] = Vector3.new(-9515, 142, 5535),
+		["demonic soul"] = Vector3.new(-9515, 142, 5535), ["posessed mummy"] = Vector3.new(-9515, 142, 5535),
+	}
+	local function findSpawnSafe(hrp, names)
+		local sp = findSpawn(hrp, names)
+		if sp then return sp end
+		if RT.lastFarmPos then return { Position = RT.lastFarmPos } end
+		for _, n in ipairs(names or {}) do
+			local v = KNOWN_SPAWN[n:lower()]
+			if v then return { Position = v } end
+		end
+	end
 
 	local function pressKey(name, hold)
 		local ok, kc = pcall(function() return Enum.KeyCode[name] end)
@@ -5269,15 +5255,17 @@ do
 			local sf = cfg["Setting Farm"] or {}
 			local ch = aliveCharacter()
 			local tool = ch and ch:FindFirstChildOfClass("Tool")
-			if sf["Auto M1"] ~= false and tool and engaged() and not (tool.ToolTip == "Blox Fruit" and sf["Attack M1 Fruits"] == false) then
+			local normalM1 = sf["Normal M1"] ~= false -- M1 đánh thường: tool:Activate(), không click chuột
+			local vuM1 = sf["M1 No Screen Tap"] ~= false -- M1 thêm bằng VirtualUser, không chạm màn hình
+			local autoAtt = normalM1 or vuM1 or ((cfg.Farm or {})["Auto Attack"] ~= false and RT.farmNeed == true)
+			if autoAtt and tool and (engaged() or sf["Auto Attack When Holding Weapon"] ~= false) and not (tool.ToolTip == "Blox Fruit" and sf["Attack M1 Fruits"] == false) then
 				-- Số lần Activate mỗi nhịp: Turbo 5, Max 3, Double Attack 2, còn lại 1
 				local mode_ = sf["Attack Speed"]
 				local hits = mode_ == "Turbo" and 5 or (mode_ == "Max" and 3) or (sf["Double Attack"] and 2 or 1)
 				for _ = 1, hits do
 					pcall(function() tool:Activate() end)
 				end
-				-- M1 đánh: tool:Activate() + click ảo VirtualUser ở góc (0,0) — không chạm vào màn hình
-				if os.clock() - clickAt > 0.08 then
+				if vuM1 and os.clock() - clickAt > 0.08 then
 					clickAt = os.clock()
 					pcall(function()
 						local cf = workspace.CurrentCamera and workspace.CurrentCamera.CFrame or CFrame.new()
@@ -5363,6 +5351,8 @@ do
 				if threat and os.clock() - lastDodge >= cd then
 					lastDodge = os.clock()
 					local ang, d = math.random() * math.pi * 2, math.clamp(tonumber(sf["Dodge Distance"]) or 25, 8, 80)
+					local wpn = RT.weaponOverride or RT.rotWeapon or sf["Select Weapon"]
+					if wpn == "Melee" or wpn == "Sword" then d = math.min(d, 8) end -- cầm Melee/Sword: lách nhẹ tại chỗ, vẫn trong tầm đánh (trước đây văng ~25 stud nên đánh hụt)
 					dodgeOff = Vector3.new(math.cos(ang) * d, d * 0.6, math.sin(ang) * d)
 					dodgeUntil = os.clock() + 0.6
 				end
@@ -5384,10 +5374,7 @@ do
 	-- Bay tới (có giới hạn tốc độ) rồi đứng trên đầu điểm point, nhìn về phía look
 	local function hoverStep(hrp, point, look, up, speed)
 		local dt = RunService.Heartbeat:Wait()
-		local sfo = cfg["Setting Farm"] or {}
-		local dx = math.clamp(tonumber(sfo["Distance X"]) or 0, -200, 200)
-		local dz = math.clamp(tonumber(sfo["Distance Z"]) or 0, -200, 200)
-		local goal = point + Vector3.new(dx, up, dz) + dodgeVec()
+		local goal = point + Vector3.new(0, up, 0) + dodgeVec()
 		local delta = goal - hrp.Position
 		local dist = delta.Magnitude
 		local pos = dist <= 2 and goal or (hrp.Position + delta.Unit * math.min(dist, speed * math.min(dt, 0.1)))
@@ -5435,6 +5422,14 @@ do
 				end
 				-- nhận nhiệm vụ
 				pcall(handleQuest, mode, hrp)
+				-- không hoạt ảnh khi đánh
+				if sf["Attack No Animation"] then
+					local hum = ch:FindFirstChildOfClass("Humanoid")
+					local an = hum and hum:FindFirstChildOfClass("Animator")
+					if an then
+						for _, t in ipairs(an:GetPlayingAnimationTracks()) do pcall(function() t:Stop() end) end
+					end
+				end
 				if not validMob(current) or not nameMatches(current.Name, mode.mobs) then
 					current = pickMob(hrp, mode.mobs)
 				end
@@ -5460,6 +5455,20 @@ do
 				RT.farmNeed = attackAllowed and current ~= nil -- chỉ cầm vũ khí khi có quái để đánh (Ken / nhặt đồ thì không cầm)
 				local speed = math.clamp(tonumber((cfg.Movement or {})["FastTween Speed"]) or 200, 100, 500)
 				local up = tonumber(sf["Distance Y"]) or 15
+				-- Melee / Sword chỉ trúng khi đứng sát quái: bay cao hơn 8 stud thì đòn đánh thường không tới => nhìn như đứng yên không đánh
+				do
+					local w = RT.weaponOverride or RT.rotWeapon or sf["Select Weapon"]
+					if (w == "Melee" or w == "Sword") and not mode.noAttack and not mode.aura then up = math.min(up, 8) end
+				end
+				-- Chẩn đoán: có quái mà không cầm vũ khí quá 4 giây => báo 1 lần / 20 giây
+				if current and attackAllowed then
+					local okTool = ch:FindFirstChildOfClass("Tool") ~= nil
+					FS.noToolSince = (not okTool) and (FS.noToolSince or os.clock()) or nil
+					if FS.noToolSince and os.clock() - FS.noToolSince > 4 and os.clock() - (FS.noToolWarn or 0) > 20 then
+						FS.noToolWarn = os.clock()
+						if ENV.HalloweenNotify then ENV.HalloweenNotify("Farm", "Đang có quái nhưng chưa cầm vũ khí '" .. tostring(RT.weaponOverride or sf["Select Weapon"]) .. "' - kiểm tra tên loại vũ khí trong túi đồ.", 5) end
+					end
+				end
 				-- Farm 1 chỗ: đứng yên 1 điểm, gom quái về đó đánh (cần Bring Mob). Ken / tắt công tắc thì giữ kiểu đuổi theo quái.
 				local oneSpot = mode.aura or (f["Farm At One Spot"] ~= false and f["Bring Mob"] and not mode.noAttack)
 				local key = table.concat(mode.mobs or {}, ",")
@@ -5475,7 +5484,7 @@ do
 					else
 						farmSpot, noMobSince = nil, nil
 						-- chưa có quái: bay lại gần điểm hồi sinh để map tải quái ra
-						local sp = findSpawn(hrp, mode.mobs)
+						local sp = findSpawnSafe(hrp, mode.mobs)
 						if sp then
 							local dt = RunService.Heartbeat:Wait()
 							local goal = sp.Position + Vector3.new(0, up + 5, 0)
@@ -5558,7 +5567,7 @@ do
 					local mhrp = current:FindFirstChild("HumanoidRootPart")
 					if mhrp then
 						local dt = RunService.Heartbeat:Wait()
-						local off = mode.noAttack and Vector3.new(0, 0, 6) or Vector3.new(math.clamp(tonumber(sf["Distance X"]) or 0, -200, 200), up, math.clamp(tonumber(sf["Distance Z"]) or 0, -200, 200))
+						local off = mode.noAttack and Vector3.new(0, 0, 6) or Vector3.new(0, up, 0)
 						local goal = mhrp.Position + off + dodgeVec()
 						local delta = goal - hrp.Position
 						local dist = delta.Magnitude
@@ -5791,94 +5800,24 @@ do
 	end))
 end
 
--- ===== Nút M1 nổi trên màn hình: bấm để bật / tắt M1 đánh (công tắc tổng "Auto M1"); kéo để dời chỗ =====
+-- ===== Đánh không hoạt ảnh (Setting Farm > Attack No Animation): chặn hoạt ảnh NGAY khi vừa phát lúc đang farm =====
+-- (trước đây chỉ dừng hoạt ảnh mỗi vòng farm nên mỗi cú đánh vẫn múa 1 nhịp)
 do
-	local UIS = game:GetService("UserInputService")
-	local sg = Instance.new("ScreenGui")
-	sg.Name = "HalowinscriptM1Button"; sg.ResetOnSpawn = false; sg.DisplayOrder = 5; sg.IgnoreGuiInset = true
-	sg.Parent = playerGui
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(62, 62); btn.Position = UDim2.new(1, -150, 0.5, 0)
-	btn.AutoButtonColor = false; btn.Font = Enum.Font.GothamBold; btn.TextSize = 16; btn.TextColor3 = Color3.new(1, 1, 1)
-	btn.Parent = sg
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
-	local st = Instance.new("UIStroke", btn); st.Thickness = 2; st.Color = Color3.fromRGB(255, 255, 255)
-	local function sfCfg() cfg["Setting Farm"] = cfg["Setting Farm"] or {}; return cfg["Setting Farm"] end
-	local function refresh()
-		local on = sfCfg()["Auto M1"] ~= false
-		btn.Text = on and "M1\nBẬT" or "M1\nTẮT"
-		btn.BackgroundColor3 = on and Color3.fromRGB(255, 140, 20) or Color3.fromRGB(70, 70, 70)
-		sg.Enabled = sfCfg()["M1 Button"] ~= false
-	end
-	local dragging, startIn, startPos, moved = false, nil, nil, false
-	btn.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-			dragging, moved, startIn, startPos = true, false, i.Position, btn.Position
-		end
-	end)
-	UIS.InputChanged:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
-			local d = i.Position - startIn
-			if d.Magnitude > 8 then moved = true end
-			if moved then
-				btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-			end
-		end
-	end)
-	UIS.InputEnded:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) then
-			dragging = false
-			if not moved then
-				local c = sfCfg()
-				c["Auto M1"] = not (c["Auto M1"] ~= false)
-				refresh()
-			end
-		end
-	end)
-	task.spawn(function()
-		while gui.Parent do
-			pcall(refresh)
-			task.wait(0.5)
-		end
-		sg:Destroy()
-	end)
-end
-
--- ===== Đánh không hoạt ảnh (Setting Farm > Attack No Animation) — viết lại =====
--- Khi đang bám quái để đánh (RT.farmNeed) và công tắc bật: dừng MỌI hoạt ảnh của nhân vật ngay lập tức.
---  1) AnimationPlayed: dừng hoạt ảnh ngay khi vừa phát.
---  2) Mỗi khung hình (RenderStepped + Heartbeat): dừng lại các hoạt ảnh còn sót / phát lại, nên hoạt ảnh đánh, cầm vũ khí, chạy, nhảy đều không hiện.
---  3) Tự gắn lại khi nhân vật hồi sinh hoặc Animator bị tạo mới. Tắt công tắc / hết quái thì hoạt ảnh trở lại bình thường.
-do
-	local conn, hooked
-	local function enabled()
-		local RT = ENV.HalloweenRT
-		return (cfg["Setting Farm"] or {})["Attack No Animation"] == true and RT ~= nil and RT.farmNeed == true
-	end
-	local function animatorOf(ch)
-		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-		if not hum or hum.Health <= 0 then return nil end
-		return hum:FindFirstChildOfClass("Animator")
-	end
-	local function hook(an)
-		if hooked == an then return end
-		if conn then conn:Disconnect() end
-		hooked = an
+	local conn
+	local function hook(ch)
+		if conn then conn:Disconnect(); conn = nil end
+		local hum = ch:WaitForChild("Humanoid", 5)
+		local an = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+		if not an then return end
 		conn = an.AnimationPlayed:Connect(function(track)
-			if enabled() then pcall(function() track:Stop(0) end) end
+			local RT = ENV.HalloweenRT
+			if RT and RT.farmNeed and (cfg["Setting Farm"] or {})["Attack No Animation"] then
+				pcall(function() track:Stop(0) end)
+			end
 		end)
 	end
-	local function step()
-		if not enabled() then return end
-		local an = animatorOf(player.Character)
-		if not an then return end
-		hook(an)
-		for _, t in ipairs(an:GetPlayingAnimationTracks()) do
-			pcall(function() t:Stop(0) end)
-		end
-	end
-	RunService.RenderStepped:Connect(step)
-	RunService.Heartbeat:Connect(step)
+	if player.Character then task.spawn(hook, player.Character) end
+	player.CharacterAdded:Connect(function(ch) task.spawn(hook, ch) end)
 end
 
 -- ===== Sea Event: chọn cấp biển 1-6, chọn thuyền, mua thuyền, lái ra biển =====
